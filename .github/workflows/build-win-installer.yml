@@ -1,0 +1,102 @@
+name: Build Windows Installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to upload assets to (e.g. v3.0.3). Leave blank to only upload workflow artifact.'
+        required: false
+        default: 'v3.0.3'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-win:
+    name: Build Windows x64 installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: integrations/net-merge/go.mod
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build OmniLink
+        run: npm run build:omnilink
+
+      - name: Build Net Merge
+        run: npm run build:net-merge
+
+      - name: Prepare torrent engine
+        run: npm run build:torrent
+
+      - name: Build native messaging host
+        run: npm run build:host
+
+      - name: Build installer art
+        run: npm run build:installer-art
+
+      - name: Bundle HatchZip in archive-tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $toolsDir = Join-Path $PWD 'resources\archive-tools'
+          $tmpZip = Join-Path $env:RUNNER_TEMP 'HatchZip-x64-portable.zip'
+          $tmpExtract = Join-Path $env:RUNNER_TEMP 'hatchzip-extract'
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $toolsDir '7z.exe'), (Join-Path $toolsDir '7z.dll')
+          $url = 'https://github.com/xevrion/hatchzip/releases/download/v0.2.0/HatchZip-x64-portable.zip'
+          Invoke-WebRequest -Uri $url -OutFile $tmpZip -UseBasicParsing
+          if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
+          Expand-Archive -Path $tmpZip -DestinationPath $tmpExtract -Force
+          $hatchExe = Get-ChildItem -Path $tmpExtract -Recurse -Filter 'hatchzip.exe' | Select-Object -First 1
+          if (-not $hatchExe) { throw 'hatchzip.exe not found inside HatchZip-x64-portable.zip' }
+          Copy-Item -LiteralPath $hatchExe.FullName -Destination (Join-Path $toolsDir 'hatchzip.exe') -Force
+          Write-Host "Bundled HatchZip: $(Join-Path $toolsDir 'hatchzip.exe')"
+          Get-ChildItem -Path $toolsDir
+
+      - name: Typecheck and build app
+        run: npm run build
+
+      - name: Package NSIS installer
+        run: npx electron-builder --config config/electron-builder.yml --win --x64 --publish never
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem -Path 'release' -Filter 'fluxfetch-*-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Installer not found in release/' }
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup.Name)" | Set-Content -Path 'release\SHA256SUMS.txt' -Encoding ascii
+          Get-Content 'release\SHA256SUMS.txt'
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxfetch-windows-installer
+          path: |
+            release/fluxfetch-*-setup.exe
+            release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Upload assets to GitHub Release
+        if: ${{ inputs.tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem -Path 'release' -Filter 'fluxfetch-*-setup.exe' | Select-Object -First 1
+          gh release upload "${{ inputs.tag }}" $setup.FullName 'release\SHA256SUMS.txt' --clobber
