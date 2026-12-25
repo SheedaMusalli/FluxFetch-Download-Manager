@@ -24,11 +24,13 @@ const tabs = ['Overview', 'Speed limits', 'Files', 'Trackers', 'Peers'] as const
 export function TorrentDetails({
   torrent,
   onOpenFolder,
+  onRecheck,
   onReannounce,
   onSetLimit
 }: {
   torrent: TorrentTransfer
   onOpenFolder: () => void
+  onRecheck?: () => void
   onReannounce: () => void
   onSetLimit?: (gid: string, downloadLimit: number, uploadLimit: number) => Promise<void>
 }): React.JSX.Element {
@@ -65,9 +67,22 @@ export function TorrentDetails({
             {name}
           </Button>
         ))}
-        <Button variant="outline" size="sm" className="ml-auto" onClick={onReannounce}>
-          Find peers
-        </Button>
+        <div className="ml-auto flex items-center gap-1">
+          {onRecheck && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={torrent.status === 'metadata' || torrent.status === 'checking'}
+              title="Verify existing files on disk and resume matching data"
+              onClick={onRecheck}
+            >
+              {torrent.status === 'checking' ? 'Checking…' : 'Recheck files'}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onReannounce}>
+            Find peers
+          </Button>
+        </div>
       </div>
       <div className="max-h-64 overflow-auto text-xs">
         {tab === 'Overview' && (

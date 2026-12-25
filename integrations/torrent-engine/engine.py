@@ -20,6 +20,17 @@ NETWORK_ERROR_ALERTS = tuple(
 )
 
 
+SAVE_RESUME_FLAGS = getattr(getattr(lt, "save_resume_flags_t", None), "save_info_dict", 0)
+SAVE_RESUME_FAILED_ALERT = getattr(lt, "save_resume_data_failed_alert", None)
+
+
+def has_info_hashes(params):
+    hashes = getattr(params, "info_hashes", None)
+    if hashes is not None:
+        return bool(hashes.has_v1() or hashes.has_v2())
+    return bool(getattr(params, "info_hash", None))
+
+
 def content_location(destination, files):
     """Use metadata paths rather than the torrent title (which may differ)."""
     base = os.path.abspath(destination)
@@ -36,8 +47,26 @@ def content_location(destination, files):
 def atomic_write(path, data):
     path = Path(path)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_bytes(data)
+    with open(temporary, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def read_jobs_file(path):
+    text = Path(path).read_text(encoding="utf-8")
+    records = json.loads(text)
+    if not isinstance(records, list):
+        raise ValueError("Torrent index is not a list.")
+    return records
+
+
+def save_resume_data(handle):
+    if SAVE_RESUME_FLAGS:
+        handle.save_resume_data(SAVE_RESUME_FLAGS)
+    else:
+        handle.save_resume_data()
 
 
 class TorrentEngine:
@@ -45,6 +74,9 @@ class TorrentEngine:
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.jobs = {}
+        self.unrestored = {}
+        self.restoring = False
+        self._pending_resume = set()
         self.messages = []
         self.trackers = {}
         self.removing = set()
@@ -77,31 +109,85 @@ class TorrentEngine:
         return str(hashes.v1) if hashes.has_v1() else str(hashes.v2)
 
     def index(self):
-        records = [{k: v for k, v in job.items() if k != "handle"} for job in self.jobs.values()]
-        atomic_write(self.directory / "jobs.json", json.dumps(records).encode())
+        active = [{k: v for k, v in job.items() if k != "handle"} for job in self.jobs.values()]
+        preserved = [record for key, record in self.unrestored.items() if key not in self.jobs]
+        payload = json.dumps(active + preserved, ensure_ascii=False).encode("utf-8")
+        index_path = self.directory / "jobs.json"
+        if index_path.exists():
+            try:
+                existing = index_path.read_bytes()
+                if existing.strip():
+                    atomic_write(self.directory / "jobs.json.bak", existing)
+            except OSError:
+                pass
+        atomic_write(index_path, payload)
+
+    def _load_records(self):
+        for name in ("jobs.json", "jobs.json.bak"):
+            candidate = self.directory / name
+            if not candidate.exists():
+                continue
+            try:
+                return read_jobs_file(candidate)
+            except (OSError, ValueError, UnicodeDecodeError) as error:
+                self.messages.append(f"Could not read {name}: {error}")
+        return []
 
     def restore(self):
-        try:
-            records = json.loads((self.directory / "jobs.json").read_text())
-        except (FileNotFoundError, ValueError):
+        records = self._load_records()
+        if not records:
             return
-        for record in records:
-            try:
-                key = record["key"]
-                if not key or any(c not in "0123456789abcdef" for c in key):
-                    continue
-                resume = self.directory / (key + ".fastresume")
-                metainfo = self.directory / (key + ".torrent")
-                if resume.exists():
-                    params = lt.read_resume_data(resume.read_bytes())
-                elif metainfo.exists():
-                    params = lt.add_torrent_params()
-                    params.ti = lt.torrent_info(str(metainfo))
-                else:
-                    params = lt.parse_magnet_uri(record["source"])
-                self.install(params, record["savePath"], record.get("limit", 0), record.get("uploadLimit", 0), record.get("source", ""), record.get("paused", False))
-            except Exception as error:
-                self.messages.append("Could not restore torrent: " + str(error))
+        self.restoring = True
+        try:
+            for record in records:
+                try:
+                    key = record["key"]
+                    if not key or any(c not in "0123456789abcdef" for c in key):
+                        continue
+                    resume = self.directory / (key + ".fastresume")
+                    metainfo = self.directory / (key + ".torrent")
+                    source = record.get("source", "")
+                    params = None
+                    if resume.exists():
+                        try:
+                            params = lt.read_resume_data(resume.read_bytes())
+                        except Exception as error:
+                            self.messages.append(f"Resume data unreadable for {key}, falling back: {error}")
+                            params = None
+                    if params is None:
+                        params = lt.add_torrent_params()
+                    if metainfo.exists() and getattr(params, "ti", None) is None:
+                        try:
+                            params.ti = lt.torrent_info(lt.bdecode(metainfo.read_bytes()))
+                        except Exception as error:
+                            self.messages.append(f"Metadata unreadable for {key}, falling back: {error}")
+                    if getattr(params, "ti", None) is None and not has_info_hashes(params):
+                        if source and source.lower().startswith("magnet:"):
+                            params = lt.parse_magnet_uri(source)
+                        else:
+                            raise ValueError("No valid resume data, metadata file, or magnet source available.")
+                    self.install(
+                        params,
+                        record["savePath"],
+                        record.get("limit", 0),
+                        record.get("uploadLimit", 0),
+                        source,
+                        record.get("paused", False),
+                    )
+                    self.unrestored.pop(key, None)
+                except Exception as error:
+                    key = record.get("key") if isinstance(record, dict) else None
+                    if key:
+                        self.unrestored[key] = record
+                    self.messages.append("Could not restore torrent: " + str(error))
+        finally:
+            self.restoring = False
+            self.index()
+
+    def _queue_resume_save(self, key, handle):
+        if handle.is_valid():
+            self._pending_resume.add(key)
+            save_resume_data(handle)
 
     def install(self, params, destination, limit, upload_limit=0, source="", paused=False):
         destination = str(Path(destination).resolve())
@@ -123,11 +209,13 @@ class TorrentEngine:
         if key in self.jobs:
             return key
         self.removing.discard(key)
+        self.unrestored.pop(key, None)
         self.jobs[key] = {"key": key, "source": source, "savePath": destination, "limit": int(limit),
                           "uploadLimit": int(upload_limit), "paused": paused, "handle": handle}
-        self.index()
+        if not self.restoring:
+            self.index()
         self.save_metadata(handle)
-        handle.save_resume_data()
+        self._queue_resume_save(key, handle)
         return key
 
     def save_metadata(self, handle):
@@ -147,11 +235,18 @@ class TorrentEngine:
             try:
                 handle = getattr(alert, "handle", None)
                 key = self.key(handle) if handle and handle.is_valid() else None
-                if isinstance(alert, lt.save_resume_data_alert) and key in self.jobs and key not in self.removing:
-                    atomic_write(self.directory / (key + ".fastresume"), bytes(lt.write_resume_data_buf(alert.params)))
+                if isinstance(alert, lt.save_resume_data_alert):
+                    if key:
+                        self._pending_resume.discard(key)
+                    if key in self.jobs and key not in self.removing:
+                        atomic_write(self.directory / (key + ".fastresume"), bytes(lt.write_resume_data_buf(alert.params)))
+                elif SAVE_RESUME_FAILED_ALERT and isinstance(alert, SAVE_RESUME_FAILED_ALERT):
+                    if key:
+                        self._pending_resume.discard(key)
                 elif isinstance(alert, lt.metadata_received_alert):
                     self.save_metadata(handle)
-                    handle.save_resume_data()
+                    if key:
+                        self._queue_resume_save(key, handle)
                 elif isinstance(alert, lt.torrent_removed_alert):
                     self.removed.add(str(alert.info_hashes.v1) if alert.info_hashes.has_v1() else str(alert.info_hashes.v2))
                 elif isinstance(alert, (lt.tracker_error_alert, lt.tracker_reply_alert, lt.tracker_warning_alert)):
@@ -171,12 +266,12 @@ class TorrentEngine:
         error = state.errc.message() if state.errc.value() else None
         if error:
             status = "error"
+        elif state.state in (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data):
+            status = "checking"
         elif job["paused"]:
             status = "paused"
         elif not state.has_metadata:
             status = "metadata"
-        elif state.state in (lt.torrent_status.checking_files, lt.torrent_status.checking_resume_data):
-            status = "checking"
         elif state.is_seeding or state.is_finished:
             status = "seeding"
         elif state.download_payload_rate > 0:
@@ -201,7 +296,8 @@ class TorrentEngine:
             url = tracker.get("url", "")
             trackers.append(self.trackers.get((job["key"], url), {"url": url, "status": "Not contacted yet", "peers": 0}))
         session = self.session.status()
-        diagnostic = ("Discovering peers for torrent metadata." if status == "metadata" else
+        diagnostic = (f"Verifying existing files on disk ({state.progress * 100:.1f}%)." if status == "checking" else
+                      "Discovering peers for torrent metadata." if status == "metadata" else
                       "Waiting for peers with available pieces. Check tracker details below." if status == "stalled" and not state.num_peers else
                       "Connected peers have not sent data yet." if status == "stalled" else "")
         return {"gid": job["key"], "infoHash": job["key"], "name": state.name or "Fetching torrent metadata",
@@ -226,20 +322,26 @@ class TorrentEngine:
         if method == "list":
             return [self.snapshot(job) for job in self.jobs.values()]
         if method == "add":
+            raw_torrent = None
             if "data" in params:
-                data = base64.b64decode(params["data"], validate=True)
-                if not data or len(data) > 10 * 1024 * 1024:
+                raw_torrent = base64.b64decode(params["data"], validate=True)
+                if not raw_torrent or len(raw_torrent) > 10 * 1024 * 1024:
                     raise ValueError("Torrent metadata must be between 1 byte and 10 MB.")
                 add = lt.add_torrent_params()
-                add.ti = lt.torrent_info(lt.bdecode(data))
+                add.ti = lt.torrent_info(lt.bdecode(raw_torrent))
             else:
                 add = lt.parse_magnet_uri(params["source"])
-            return self.install(add, params["destination"], params.get("limit", 0), params.get("uploadLimit", 0), params.get("source", ""))
+            key = self.install(add, params["destination"], params.get("limit", 0), params.get("uploadLimit", 0), params.get("source", ""))
+            if raw_torrent is not None:
+                atomic_write(self.directory / (key + ".torrent"), raw_torrent)
+            return key
         if method == "shutdown":
             self.checkpoint()
             deadline = time.monotonic() + 2
             while time.monotonic() < deadline:
                 self.alerts()
+                if not self._pending_resume:
+                    break
                 time.sleep(.05)
             self.running = False
             return True
@@ -256,7 +358,7 @@ class TorrentEngine:
             job["limit"] = download_limit
             job["uploadLimit"] = upload_limit
             self.index()
-            handle.save_resume_data()
+            self._queue_resume_save(key, handle)
             return True
         elif method == "pause":
             handle.pause()
@@ -266,11 +368,17 @@ class TorrentEngine:
             job["paused"] = False
             handle.force_reannounce()
             handle.force_dht_announce()
+        elif method == "recheck":
+            if hasattr(handle, "clear_error"):
+                handle.clear_error()
+            handle.force_recheck()
         elif method == "reannounce":
             handle.force_reannounce()
             handle.force_dht_announce()
         elif method == "remove":
             self.removing.add(key)
+            self.unrestored.pop(key, None)
+            self._pending_resume.discard(key)
             options = lt.options_t.delete_files if params.get("deleteFiles") else 0
             self.session.remove_torrent(handle, options)
             del self.jobs[key]
@@ -282,18 +390,17 @@ class TorrentEngine:
         else:
             raise ValueError("Unknown torrent command.")
         self.index()
-        handle.save_resume_data()
+        self._queue_resume_save(key, handle)
         return True
 
     def checkpoint(self):
         self.index()
-        for job in self.jobs.values():
-            if job["handle"].is_valid():
-                job["handle"].save_resume_data()
+        for key, job in self.jobs.items():
+            self._queue_resume_save(key, job["handle"])
 
     def tick(self):
         self.alerts()
-        if time.monotonic() - self.last_save > 30:
+        if time.monotonic() - self.last_save > 15:
             self.checkpoint()
             self.last_save = time.monotonic()
 

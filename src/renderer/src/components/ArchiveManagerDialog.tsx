@@ -303,10 +303,10 @@ export function ArchiveManagerDialog({
     const destination = await window.fluxfetch.chooseDestinationFolder(defaultFolder)
     if (!destination) return
 
-    const filesToExtract =
-      selectedNames.size > 0
-        ? Array.from(selectedNames)
-        : normalizedEntries.filter((e) => !e.directory).map((e) => e.normalizedName)
+    const isFullExtract = selectedNames.size === 0
+    const filesToExtract = isFullExtract
+      ? normalizedEntries.filter((e) => !e.directory).map((e) => e.normalizedName)
+      : Array.from(selectedNames)
 
     const hasEncrypted = filesToExtract.some((name) => {
       const found = normalizedEntries.find((e) => e.normalizedName === name)
@@ -315,12 +315,12 @@ export function ArchiveManagerDialog({
 
     if (hasEncrypted && !pwd) {
       promptPassword(null, async (p) => {
-        await executeExtract(destination, filesToExtract, p)
+        await executeExtract(destination, isFullExtract ? [] : filesToExtract, p)
       })
       return
     }
 
-    await executeExtract(destination, filesToExtract, pwd)
+    await executeExtract(destination, isFullExtract ? [] : filesToExtract, pwd)
   }
 
   const executeExtract = async (
@@ -330,7 +330,11 @@ export function ArchiveManagerDialog({
   ): Promise<void> => {
     try {
       setBusy(true)
-      setBusyMessage('Extracting archive files…')
+      setBusyMessage(
+        filesToExtract.length === 0
+          ? 'Extracting archive in place to save disk space…'
+          : 'Extracting selected files…'
+      )
       setSuccessNotice(null)
 
       const count = await window.fluxfetch.extractZipEntries(
@@ -340,7 +344,9 @@ export function ArchiveManagerDialog({
         pwd || undefined
       )
       setSuccessNotice(
-        `Successfully extracted ${count} file${count === 1 ? '' : 's'} to ${destination}`
+        filesToExtract.length === 0
+          ? `Successfully extracted archive to ${destination}`
+          : `Successfully extracted ${count} file${count === 1 ? '' : 's'} to ${destination}`
       )
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

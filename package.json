@@ -1,6 +1,6 @@
 {
   "name": "fluxfetch",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "packageManager": "traversal@1.0.0",
   "description": "Manage direct downloads, torrents, and browser transfers in one Windows app",
   "main": "./out/main/index.js",

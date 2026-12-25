@@ -54,73 +54,109 @@ function safeArchiveTarget(root: string, name: string): string {
   return target
 }
 
-function get7zPath(): string | null {
-  const candidatePaths = [
-    app.isPackaged
-      ? join(process.resourcesPath, 'archive-tools', '7z.exe')
-      : join(app.getAppPath(), 'resources', 'archive-tools', '7z.exe'),
-    join(process.cwd(), 'resources', 'archive-tools', '7z.exe'),
-    join(process.cwd(), 'node_modules', 'electron-winstaller', 'vendor', '7z-x64.exe'),
-    'C:\\Program Files\\7-Zip\\7z.exe',
-    'C:\\Program Files (x86)\\7-Zip\\7z.exe'
-  ]
+function getHatchZipPath(): string | null {
+  const isWin = process.platform === 'win32'
+  const exeNames = isWin ? ['hatchzip.exe', 'hz.exe'] : ['hatchzip', 'hz']
+  const candidatePaths: string[] = []
+
+  const bundledDir = app.isPackaged
+    ? join(process.resourcesPath, 'archive-tools')
+    : join(app.getAppPath(), 'resources', 'archive-tools')
+  for (const exe of exeNames) {
+    candidatePaths.push(join(bundledDir, exe))
+    candidatePaths.push(join(process.cwd(), 'resources', 'archive-tools', exe))
+  }
+
+  if (isWin) {
+    if (process.env.LOCALAPPDATA) {
+      candidatePaths.push(join(process.env.LOCALAPPDATA, 'Programs', 'HatchZip', 'hatchzip.exe'))
+      candidatePaths.push(join(process.env.LOCALAPPDATA, 'Programs', 'HatchZip', 'hz.exe'))
+    }
+    candidatePaths.push('C:\\Program Files\\HatchZip\\hatchzip.exe')
+    candidatePaths.push('C:\\Program Files (x86)\\HatchZip\\hatchzip.exe')
+  }
+
+  const pathDirs = (process.env.PATH || '').split(isWin ? ';' : ':').filter(Boolean)
+  for (const dir of pathDirs) {
+    for (const exe of exeNames) {
+      candidatePaths.push(join(dir, exe))
+    }
+  }
+
   for (const p of candidatePaths) {
     if (existsSync(p)) return p
   }
   return null
 }
 
-interface Run7zResult {
+interface RunHatchZipResult {
   code: number
   output: string
+  stdout: string
 }
 
-function run7z(args: string[]): Promise<Run7zResult> {
-  const binary = get7zPath()
-  if (!binary) throw new Error('7-Zip binary not found')
+function runHatchZip(args: string[], password?: string): Promise<RunHatchZipResult> {
+  const binary = getHatchZipPath()
+  if (!binary) throw new Error('HatchZip binary not found')
+  const env =
+    password !== undefined && password !== ''
+      ? { ...process.env, HATCHZIP_PASSWORD: password }
+      : process.env
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true
+      windowsHide: true,
+      env
     })
-    let out = ''
+    let stdout = ''
+    let combined = ''
     child.stdout.on('data', (d) => {
-      out += d.toString()
+      const text = d.toString()
+      stdout += text
+      combined += text
     })
     child.stderr.on('data', (d) => {
-      out += d.toString()
+      combined += d.toString()
     })
     child.on('error', reject)
     child.on('close', (code) => {
-      resolve({ code: code ?? 0, output: out })
+      resolve({ code: code ?? 0, output: combined, stdout })
     })
   })
 }
 
-async function extractWith7z(
+async function extractWithHatchZip(
   archivePath: string,
   destination: string,
   files?: string[],
   password?: string
 ): Promise<number> {
-  const args = ['x', '-y', `-o${destination}`]
-  if (password !== undefined && password !== '') {
-    args.push(`-p${password}`)
+  const isPartial = Boolean(files && files.length > 0)
+  // Full archive extractions run in place (--yes) so HatchZip frees archive space as files
+  // are extracted instead of requiring double the disk space. Partial extractions keep the archive.
+  const args = ['extract', archivePath, '-o', destination, '--quiet']
+  if (isPartial) {
+    args.push('--keep-archive')
+    for (const file of files!) {
+      args.push('--only', file)
+    }
   } else {
-    args.push('-p""')
-  }
-  args.push(archivePath)
-  if (files && files.length > 0) {
-    args.push(...files)
+    args.push('--yes')
   }
 
-  const result = await run7z(args)
+  const result = await runHatchZip(args, password)
   if (result.code !== 0) {
-    const isWrongPassword =
+    if (result.code === 3) {
+      throw new Error('Not enough free disk space to extract this archive.')
+    }
+    if (result.code === 4) {
+      throw new Error('Archive is damaged or corrupted.')
+    }
+    if (
+      result.code === 5 ||
       /wrong password/i.test(result.output) ||
-      /data error in encrypted/i.test(result.output) ||
-      /cannot open encrypted/i.test(result.output)
-    if (isWrongPassword) {
+      /password required/i.test(result.output)
+    ) {
       if (!password) {
         throw new Error('Password required for protected archive')
       }
@@ -131,11 +167,7 @@ async function extractWith7z(
     )
   }
 
-  const filesMatch = result.output.match(/Files:\s*(\d+)/i)
-  if (filesMatch) {
-    return parseInt(filesMatch[1], 10)
-  }
-  return files && files.length > 0 ? files.length : 1
+  return isPartial ? files!.length : 1
 }
 
 export async function previewZip(
@@ -214,14 +246,14 @@ export async function extractArchiveEntries(
     const info = await statArchive(filePath, 'RAR')
     if (!info.isFile()) throw new Error('Not a valid RAR file.')
     if (!isAbsolute(destination)) throw new Error('Choose an extraction folder.')
-    if (get7zPath()) {
+    if (getHatchZipPath()) {
       if (names && names.length > 0) {
         for (const name of names) {
           safeArchiveTarget(destination, name)
         }
       }
       await mkdir(destination, { recursive: true })
-      return extractWith7z(filePath, destination, names, password)
+      return extractWithHatchZip(filePath, destination, names, password)
     }
     const listed = await rarFileList(filePath, password)
     const byName = new Map(listed.map((entry) => [entry.name, entry]))
@@ -267,14 +299,14 @@ export async function extractZipEntries(
   if (!info.isFile()) throw new Error('Not a valid ZIP file.')
   if (!isAbsolute(destination)) throw new Error('Choose an extraction folder.')
 
-  if (get7zPath()) {
+  if (getHatchZipPath()) {
     if (names && names.length > 0) {
       for (const name of names) {
         safeArchiveTarget(destination, name)
       }
     }
     await mkdir(destination, { recursive: true })
-    return extractWith7z(filePath, destination, names, password)
+    return extractWithHatchZip(filePath, destination, names, password)
   }
 
   const zip = openZip(filePath)
@@ -319,31 +351,45 @@ export async function extractZipEntries(
 }
 
 export async function testArchive(filePath: string, password?: string): Promise<ArchiveTestResult> {
-  if (get7zPath()) {
-    const args = ['t', '-y']
-    if (password !== undefined && password !== '') {
-      args.push(`-p${password}`)
-    } else {
-      args.push('-p""')
-    }
-    args.push(filePath)
-    const result = await run7z(args)
+  if (getHatchZipPath()) {
+    const result = await runHatchZip(['test', filePath], password)
     const errors: string[] = []
     let totalFiles = 0
     let totalBytes = 0
 
-    const filesMatch = result.output.match(/Files:\s*(\d+)/i)
-    if (filesMatch) totalFiles = parseInt(filesMatch[1], 10)
-    const sizeMatch = result.output.match(/Size:\s*(\d+)/i)
-    if (sizeMatch) totalBytes = parseInt(sizeMatch[1], 10)
+    try {
+      const listResult = await runHatchZip(['list', filePath, '--json'], password)
+      if (listResult.code === 0 && listResult.stdout.trim()) {
+        const parsed = JSON.parse(listResult.stdout) as unknown
+        const entries = Array.isArray(parsed)
+          ? parsed
+          : parsed &&
+              typeof parsed === 'object' &&
+              'entries' in parsed &&
+              Array.isArray((parsed as { entries: unknown[] }).entries)
+            ? (parsed as { entries: unknown[] }).entries
+            : []
+        for (const item of entries) {
+          if (!item || typeof item !== 'object') continue
+          const entry = item as { directory?: boolean; is_dir?: boolean; size?: number; size_bytes?: number }
+          if (entry.directory || entry.is_dir) continue
+          totalFiles += 1
+          totalBytes += Number(entry.size ?? entry.size_bytes ?? 0) || 0
+        }
+      }
+    } catch {
+      // Listing metadata is best-effort; test exit code determines integrity.
+    }
 
     if (result.code !== 0) {
-      const isWrongPassword =
+      if (
+        result.code === 5 ||
         /wrong password/i.test(result.output) ||
-        /data error in encrypted/i.test(result.output) ||
-        /cannot open encrypted/i.test(result.output)
-      if (isWrongPassword) {
+        /password required/i.test(result.output)
+      ) {
         errors.push(password ? 'Password incorrect' : 'Password required for encrypted archive')
+      } else if (result.code === 4) {
+        errors.push('Archive is damaged or corrupted')
       } else {
         errors.push(
           `Archive test failed: ${result.output.trim().split('\n').pop() || 'Integrity error'}`
@@ -438,10 +484,10 @@ export async function openArchiveEntry(
   const safeName = basename(entryName)
   const targetPath = resolve(tempDir, `${Date.now()}-${safeName}`)
 
-  if (get7zPath()) {
+  if (getHatchZipPath()) {
     const itemExtractDir = resolve(tempDir, `${Date.now()}-extract`)
     await mkdir(itemExtractDir, { recursive: true })
-    await extractWith7z(filePath, itemExtractDir, [entryName], password)
+    await extractWithHatchZip(filePath, itemExtractDir, [entryName], password)
     const extractedFile = resolve(itemExtractDir, entryName)
     if (existsSync(extractedFile)) {
       await shell.openPath(extractedFile)

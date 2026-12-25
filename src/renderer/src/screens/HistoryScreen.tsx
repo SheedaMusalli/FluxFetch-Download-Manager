@@ -1305,6 +1305,17 @@ export function HistoryScreen({
           <button
             role="menuitem"
             className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-secondary"
+            onClick={() =>
+              void window.fluxfetch
+                .recheckTorrent(selected.torrentId!)
+                .catch((e) => setError(readableActionError(e)))
+            }
+          >
+            Recheck files
+          </button>
+          <button
+            role="menuitem"
+            className="block w-full rounded px-3 py-2 text-left text-sm hover:bg-secondary"
             onClick={() => void transferAction(selected, 'cancel')}
           >
             Remove torrent (keep files)

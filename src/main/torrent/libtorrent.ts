@@ -213,6 +213,9 @@ export class TorrentManager {
   async resume(gid: string): Promise<void> {
     await this.action('resume', gid)
   }
+  async recheck(gid: string): Promise<void> {
+    await this.action('recheck', gid)
+  }
   async reannounce(gid: string): Promise<void> {
     await this.action('reannounce', gid)
   }
@@ -277,7 +280,7 @@ export class TorrentManager {
       const timeout = setTimeout(() => {
         child.kill()
         resolve()
-      }, 4000)
+      }, 3500)
       child.once('exit', () => {
         clearTimeout(timeout)
         resolve()

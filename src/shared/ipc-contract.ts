@@ -64,6 +64,7 @@ export interface IpcContract {
   listTorrents: { args: []; result: TorrentTransfer[] }
   pauseTorrent: { args: [gid: string]; result: void }
   resumeTorrent: { args: [gid: string]; result: void }
+  recheckTorrent: { args: [gid: string]; result: void }
   reannounceTorrent: { args: [gid: string]; result: void }
   openTorrentFolder: { args: [gid: string]; result: void }
   setTorrentLimit: { args: [gid: string, downloadLimit: number, uploadLimit: number]; result: void }

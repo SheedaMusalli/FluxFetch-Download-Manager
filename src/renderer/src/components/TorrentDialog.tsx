@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronUp, FileUp, Link2, Pause, Play, Trash2, XCircle } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  FileUp,
+  Link2,
+  Pause,
+  Play,
+  RefreshCw,
+  Trash2,
+  XCircle
+} from 'lucide-react'
 import { TorrentDetails } from './TorrentDetails'
 import type { TorrentTransfer } from '@shared/torrent'
 import { Button } from './ui/button'
@@ -224,6 +234,18 @@ export function TorrentDialog({
                       <Button
                         variant="ghost"
                         size="icon-sm"
+                        disabled={torrent.status === 'metadata' || torrent.status === 'checking'}
+                        aria-label="Recheck torrent files"
+                        title="Recheck files (verify existing data on disk)"
+                        onClick={() =>
+                          void action(() => window.fluxfetch.recheckTorrent(torrent.gid))
+                        }
+                      >
+                        <RefreshCw className={torrent.status === 'checking' ? 'animate-spin' : ''} />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
                         aria-label="Remove torrent and keep downloaded files"
                         title="Remove torrent (keep files)"
                         onClick={() =>
@@ -260,6 +282,9 @@ export function TorrentDialog({
                       torrent={torrent}
                       onOpenFolder={() =>
                         void action(() => window.fluxfetch.openTorrentFolder(torrent.gid))
+                      }
+                      onRecheck={() =>
+                        void action(() => window.fluxfetch.recheckTorrent(torrent.gid))
                       }
                       onReannounce={() =>
                         void action(() => window.fluxfetch.reannounceTorrent(torrent.gid))

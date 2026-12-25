@@ -432,7 +432,7 @@ app.on('before-quit', (event) => {
   // Guarantee the process exits even if suspending hangs
   const forceQuitTimeout = setTimeout(() => {
     app.exit(0)
-  }, 3000)
+  }, 4500)
 
   void Promise.all([downloadManager.suspendAll(), torrentManager?.shutdown()]).finally(() => {
     clearTimeout(forceQuitTimeout)

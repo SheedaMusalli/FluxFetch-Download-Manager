@@ -12,7 +12,7 @@ Concurrent downloads · Built-in torrents · Net Merge · OmniLink · Browser in
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-9e8cff)](#install-fluxfetch)
 [![License](https://img.shields.io/badge/license-MIT-56d9c0)](LICENSE)
 
-[Download FluxFetch 3.0.2](https://github.com/SheedaMusalli/FluxFetch-Download-Manager/releases/latest) · [Browser setup](docs/BROWSER-SETUP.md) · [What's new in v3](docs/release-notes-3.0.2.md) · [Report an issue](https://github.com/SheedaMusalli/FluxFetch-Download-Manager/issues)
+[Download FluxFetch 3.0.3](https://github.com/SheedaMusalli/FluxFetch-Download-Manager/releases/latest) · [Browser setup](docs/BROWSER-SETUP.md) · [What's new in v3.0.3](docs/release-notes-3.0.3.md) · [Report an issue](https://github.com/SheedaMusalli/FluxFetch-Download-Manager/issues)
 
 </div>
 
@@ -26,7 +26,7 @@ FluxFetch handles magnet links and `.torrent` files without a separate torrent c
 
 The browser extensions can capture supported downloads, send links from the context menu, find direct media, and open the YouTube format picker for supported public videos. Install Firefox from [Mozilla Add-ons](https://addons.mozilla.org/en-US/firefox/addon/fluxfetch-integration-module/); Chrome and Edge packages are in the GitHub release.
 
-The archive manager can browse and extract ZIP and RAR files, including encrypted archives. Network tools include speed tests, bandwidth limits, proxies, and per-site authentication. Optional remote access is off until you enable it.
+The archive manager uses [HatchZip](https://github.com/xevrion/hatchzip) to browse, test, and extract ZIP and RAR files, including encrypted archives. Full archive extractions run in place to free archive space as files unpack, avoiding double disk space usage on large games. Network tools include speed tests, bandwidth limits, proxies, and per-site authentication. Optional remote access is off until you enable it.
 
 ## OmniLink for Steam
 
@@ -93,8 +93,8 @@ Install [FluxFetch from Mozilla Add-ons](https://addons.mozilla.org/en-US/firefo
 
 1. Click **Torrents**, paste a magnet/direct `.torrent` URL or choose **Open .torrent**, then confirm the destination.
 2. FluxFetch creates the content folder when metadata arrives. **Saving to** shows the actual content path; **Open download folder** takes you there. Files are written as data arrives.
-3. Expand **Torrent details** for Overview, Files, Trackers and Peers. **Find peers** requests fresh tracker/DHT discovery.
-4. Track each torrent in the Downloads Library and the torrent-only footer, or use the tray tooltip without keeping the torrent dialog open.
+3. Expand **Torrent details** for Overview, Files, Trackers and Peers. **Recheck files** verifies existing data on disk so downloads can resume after a fresh install, and **Find peers** requests fresh tracker/DHT discovery.
+4. Track each torrent in the Downloads Library and the torrent-only footer, or use the tray tooltip without keeping the torrent dialog open. Torrent state is checkpointed with backups so transfers stay intact across restarts.
 5. Choose **Remove torrent (keep files)** to preserve data, or **Delete torrent and files** and confirm when you want disk data deleted too.
 
 Right-click a `.torrent` file and select **Open with → FluxFetch**, setting it as default if desired. Select FluxFetch when Windows asks which app should open magnet links. Windows controls the default-app choice.

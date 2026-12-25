@@ -537,6 +537,7 @@ export function registerIpcHandlers(
   )
   handle('pauseTorrent', async (_event, gid) => torrents.pause(gid))
   handle('resumeTorrent', async (_event, gid) => torrents.resume(gid))
+  handle('recheckTorrent', async (_event, gid) => torrents.recheck(gid))
   handle('reannounceTorrent', async (_event, gid) => torrents.reannounce(gid))
   handle('openTorrentFolder', async (_event, gid) => torrents.openFolder(gid))
   handle('setTorrentLimit', async (_event, gid, downloadLimit, uploadLimit) =>

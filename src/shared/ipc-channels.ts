@@ -30,6 +30,7 @@ export const IpcChannels = {
   listTorrents: 'torrent:list',
   pauseTorrent: 'torrent:pause',
   resumeTorrent: 'torrent:resume',
+  recheckTorrent: 'torrent:recheck',
   reannounceTorrent: 'torrent:reannounce',
   openTorrentFolder: 'torrent:open-folder',
   setTorrentLimit: 'torrent:set-limit',

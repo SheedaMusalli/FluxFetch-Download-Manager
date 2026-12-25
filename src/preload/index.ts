@@ -81,6 +81,7 @@ const fluxfetchApi = {
     ipcRenderer.on(IpcChannels.transferSummaryUpdated, listener)
     return () => ipcRenderer.removeListener(IpcChannels.transferSummaryUpdated, listener)
   },
+  recheckTorrent: (gid: string) => invoke('recheckTorrent', gid),
   reannounceTorrent: (gid: string) => invoke('reannounceTorrent', gid),
   openTorrentFolder: (gid: string) => invoke('openTorrentFolder', gid),
   setTorrentLimit: (gid: string, downloadLimit: number, uploadLimit: number) =>
