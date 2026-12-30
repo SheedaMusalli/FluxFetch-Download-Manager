@@ -16,6 +16,7 @@ jobs:
   build-win:
     name: Build Windows x64 installer
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +92,7 @@ jobs:
             release/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Upload assets to GitHub Release
+      - name: Upload assets and publish GitHub Release
         if: ${{ inputs.tag != '' }}
         shell: pwsh
         env:
@@ -100,3 +101,4 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = Get-ChildItem -Path 'release' -Filter 'fluxfetch-*-setup.exe' | Select-Object -First 1
           gh release upload "${{ inputs.tag }}" $setup.FullName 'release\SHA256SUMS.txt' --clobber
+          gh release edit "${{ inputs.tag }}" --draft=false --latest
