@@ -11,7 +11,17 @@ New-Item -ItemType Directory -Force $tmp, $OutDir | Out-Null
 $zip = Join-Path $tmp 'wintun.zip'
 Invoke-WebRequest "https://www.wintun.net/builds/wintun-$version.zip" -OutFile $zip -TimeoutSec 120
 
-$actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+$stream = [System.IO.File]::OpenRead($zip)
+try {
+    $hasher = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $actual = -join ($hasher.ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
+    } finally {
+        $hasher.Dispose()
+    }
+} finally {
+    $stream.Dispose()
+}
 if ($actual -ne $sha256) { throw "wintun-$version.zip checksum mismatch: got $actual" }
 
 $x = Join-Path $tmp 'x'
