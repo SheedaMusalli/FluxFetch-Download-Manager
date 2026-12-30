@@ -25,17 +25,25 @@ try {
   Pop-Location
 }
 
+$vendorDir = Join-Path $omniLinkRoot 'vendor\windivert\x64'
 $requiredFiles = @('omnilink-tray.exe', 'WinDivert.dll', 'WinDivert64.sys')
+$resolvedFiles = @{}
 foreach ($file in $requiredFiles) {
   $source = Join-Path $output $file
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-    throw "OmniLink build output is missing: $source"
+    $fallback = Join-Path $vendorDir $file
+    if (Test-Path -LiteralPath $fallback -PathType Leaf) {
+      $source = $fallback
+    } else {
+      throw "OmniLink build output is missing: $source"
+    }
   }
+  $resolvedFiles[$file] = $source
 }
 
 New-Item -ItemType Directory -Path $staging -Force | Out-Null
 foreach ($file in $requiredFiles) {
-  Copy-Item -LiteralPath (Join-Path $output $file) -Destination $staging -Force
+  Copy-Item -LiteralPath $resolvedFiles[$file] -Destination (Join-Path $staging $file) -Force
 }
 Copy-Item -LiteralPath (Join-Path $omniLinkRoot 'vendor\windivert\LICENSE') -Destination (Join-Path $staging 'WinDivert-LICENSE.txt') -Force
 Copy-Item -LiteralPath (Join-Path $omniLinkRoot 'vendor\ferrisetw-LICENSE.txt') -Destination (Join-Path $staging 'FerrisETW-LICENSE.txt') -Force
